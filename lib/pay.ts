@@ -132,3 +132,13 @@ export async function createPortal(req: Request, origin: string) {
 // Registration (name, address, phone, email) is required before any check; this cookie records that it was done.
 export const markRegistered = () => setCookie('fd_reg', pack('r'), YEAR_S);
 export const isRegistered = (req: Request) => unpack(readCookie(req, 'fd_reg')) === 'r';
+
+// 3 free health checks per user per day (UTC), tracked in a signed cookie. After that, the $1 / $25-month options apply.
+export const FREE_PER_DAY = 3;
+const today = () => new Date().toISOString().slice(0, 10);
+export function freeUsedToday(req: Request) {
+  const p = unpack(readCookie(req, 'fd_day'));
+  const [tag, day, n] = (p || '').split('.');
+  return tag === 'd' && day === today() ? Number(n) || 0 : 0;
+}
+export const markDailyUsed = (req: Request) => setCookie('fd_day', pack(`d.${today()}.${freeUsedToday(req) + 1}`), 2 * 24 * 60 * 60);

@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { detectEmergency } from '@/lib/emergency';
 import { fallbackVerdict } from '@/lib/fallbackTriage';
 import { detectSupportTopic, STATIC_GUIDES } from '@/lib/support';
-import { billingOn, checkAccess, isRegistered, markFreeUsed, type Access } from '@/lib/pay';
+import { billingOn, checkAccess, isRegistered, markFreeUsed, freeUsedToday, markDailyUsed, FREE_PER_DAY, type Access } from '@/lib/pay';
 import { WHO, isLevel, type Who, type Question, type Verdict } from '@/lib/triage';
 
 export const runtime = 'nodejs';
@@ -89,7 +89,8 @@ export async function POST(req: Request) {
 
   // Freemium: one free health issue per visitor, then $25/month. Emergency screens above stay free and ungated.
   let access: Access = { ok: true, cookies: [], subscriber: false };
-  if (billingOn()) {
+  const freeToday = freeUsedToday(req) < FREE_PER_DAY;
+  if (billingOn() && !freeToday) {
     access = await checkAccess(req, String(body.step || ''));
     if (!access.ok) return Response.json({ error: 'payment_required' }, { status: 402 });
   }
@@ -97,7 +98,8 @@ export async function POST(req: Request) {
   const reply = (data: unknown, used = false) => {
     const h = new Headers();
     for (const c of access.cookies) h.append('set-cookie', c);
-    if (used && billingOn() && !access.subscriber) h.append('set-cookie', markFreeUsed());
+    if (used && freeToday && !access.subscriber) h.append('set-cookie', markDailyUsed(req));
+    else if (used && billingOn() && !access.subscriber) h.append('set-cookie', markFreeUsed());
     return Response.json(data, { headers: h });
   };
 
