@@ -22,12 +22,32 @@ Safety rules you always follow:
 - Never tell someone they are fine, safe, or do not need care. For "home", say home care may be reasonable for now and name clear reasons to seek care.
 - Never refer to yourself as a nurse, doctor, or clinician.`;
 
-function client() {
-  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+// AI provider: Anthropic (billing consolidated there). Falls back to OpenAI only if ANTHROPIC_API_KEY is not set.
+const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+
+function parseJSON(text: string) {
+  const m = text.match(/\{[\s\S]*\}/);
+  return JSON.parse(m ? m[0] : '{}');
 }
 
-async function askJSON(system: string, user: string): Promise<any> {
-  const ai = client();
+async function askAnthropic(system: string, user: string): Promise<any> {
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY || '', 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: ANTHROPIC_MODEL,
+      max_tokens: 2000,
+      system: `${system}\n\nRespond with a single JSON object only, no other text.`,
+      messages: [{ role: 'user', content: user }],
+    }),
+  });
+  const j: any = await r.json();
+  if (!r.ok) throw Object.assign(new Error(j?.error?.message || 'Anthropic error'), { status: r.status });
+  return parseJSON((j.content || []).map((c: any) => c.text || '').join(''));
+}
+
+async function askOpenAI(system: string, user: string): Promise<any> {
+  const ai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
   let lastErr: unknown;
   for (const model of MODELS) {
     try {
@@ -43,12 +63,16 @@ async function askJSON(system: string, user: string): Promise<any> {
     } catch (e: any) {
       lastErr = e;
       const code = e?.code || e?.error?.code || '';
-      const status = e?.status;
-      if (status === 404 || code === 'model_not_found' || /model/i.test(String(e?.message))) continue;
+      if (e?.status === 404 || code === 'model_not_found' || /model/i.test(String(e?.message))) continue;
       throw e;
     }
   }
   throw lastErr;
+}
+
+async function askJSON(system: string, user: string): Promise<any> {
+  if (process.env.ANTHROPIC_API_KEY) return askAnthropic(system, user);
+  return askOpenAI(system, user);
 }
 
 function clean(s: unknown, max = 400) {
